@@ -42,3 +42,15 @@ def test_rejects_gitlink_submodule(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigError, match="submodules"):
         validate_local_project_tree(repo)
+
+
+def test_skips_default_venv_and_ignored_dir_symlinks(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.write_text("py", encoding="utf-8")
+    repo = tmp_path / "repo"
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / ".venv" / "bin" / "python").symlink_to(outside)
+    (repo / "venv-ol" / "bin").mkdir(parents=True)
+    (repo / "venv-ol" / "bin" / "python").symlink_to(outside)
+
+    validate_local_project_tree(repo, ignore_patterns=["venv-ol/"])

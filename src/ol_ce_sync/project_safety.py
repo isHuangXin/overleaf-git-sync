@@ -8,20 +8,48 @@ from pathlib import Path
 
 from ol_ce_sync import git_ops
 from ol_ce_sync.errors import ConfigError
+from ol_ce_sync.snapshot import is_ignored
 
 
-def validate_local_project_tree(repo_root: Path) -> None:
+def validate_local_project_tree(
+    repo_root: Path,
+    ignore_patterns: list[str] | None = None,
+) -> None:
     """Reject entries whose Git/filesystem semantics Overleaf cannot preserve."""
+    patterns = list(ignore_patterns or [])
     for current, dir_names, file_names in os.walk(repo_root, followlinks=False):
         current_path = Path(current)
         relative_current = current_path.relative_to(repo_root)
 
         if relative_current == Path("."):
-            dir_names[:] = [name for name in dir_names if name not in {".git", ".ol-sync"}]
+            dir_names[:] = [
+                name for name in dir_names if name not in {".git", ".ol-sync", ".venv"}
+            ]
 
-        for name in [*dir_names, *file_names]:
+        kept_dirs: list[str] = []
+        for name in dir_names:
             path = current_path / name
             relative = path.relative_to(repo_root).as_posix()
+            if patterns and is_ignored(relative, patterns):
+                continue
+            if path.is_symlink():
+                raise ConfigError(
+                    f"Unsupported symbolic link in project: {relative}. "
+                    "Replace it with a regular file before syncing."
+                )
+            if name == ".git" and relative != ".git":
+                raise ConfigError(
+                    f"Unsupported nested Git repository: {relative}. "
+                    "Move it outside the Overleaf project before syncing."
+                )
+            kept_dirs.append(name)
+        dir_names[:] = kept_dirs
+
+        for name in file_names:
+            path = current_path / name
+            relative = path.relative_to(repo_root).as_posix()
+            if patterns and is_ignored(relative, patterns):
+                continue
             if path.is_symlink():
                 raise ConfigError(
                     f"Unsupported symbolic link in project: {relative}. "

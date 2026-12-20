@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import unicodedata
 import zipfile
@@ -67,22 +68,44 @@ def safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
                 shutil.copyfileobj(source, dest)
 
 
-def collect_tree(root: Path, patterns: list[str]) -> dict[str, bytes]:
-    files: dict[str, bytes] = {}
+def _iter_non_ignored_files(root: Path, patterns: list[str]) -> list[tuple[str, Path]]:
+    entries: list[tuple[str, Path]] = []
     if not root.exists():
-        return files
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(root).as_posix()
-        try:
-            normalized = normalize_project_path(rel)
-        except OlSyncError:
-            continue
-        if is_ignored(normalized, patterns):
-            continue
-        files[normalized] = path.read_bytes()
-    return files
+        return entries
+    for current, dir_names, file_names in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        kept_dirs: list[str] = []
+        for name in sorted(dir_names):
+            rel_dir = (current_path / name).relative_to(root).as_posix()
+            try:
+                normalized_dir = normalize_project_path(rel_dir)
+            except OlSyncError:
+                continue
+            if is_ignored(normalized_dir, patterns):
+                continue
+            kept_dirs.append(name)
+        dir_names[:] = kept_dirs
+        for name in sorted(file_names):
+            path = current_path / name
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root).as_posix()
+            try:
+                normalized = normalize_project_path(rel)
+            except OlSyncError:
+                continue
+            if is_ignored(normalized, patterns):
+                continue
+            entries.append((normalized, path))
+    entries.sort(key=lambda item: item[0])
+    return entries
+
+
+def collect_tree(root: Path, patterns: list[str]) -> dict[str, bytes]:
+    return {
+        normalized: path.read_bytes()
+        for normalized, path in _iter_non_ignored_files(root, patterns)
+    }
 
 
 def file_sha256(path: Path) -> str:
@@ -94,21 +117,10 @@ def file_sha256(path: Path) -> str:
 
 
 def collect_tree_hashes(root: Path, patterns: list[str]) -> dict[str, str]:
-    files: dict[str, str] = {}
-    if not root.exists():
-        return files
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(root).as_posix()
-        try:
-            normalized = normalize_project_path(rel)
-        except OlSyncError:
-            continue
-        if is_ignored(normalized, patterns):
-            continue
-        files[normalized] = file_sha256(path)
-    return files
+    return {
+        normalized: file_sha256(path)
+        for normalized, path in _iter_non_ignored_files(root, patterns)
+    }
 
 
 def compare_trees(expected: dict[str, object], actual: dict[str, object]) -> TreeDiff:

@@ -40,6 +40,7 @@ DEFAULT_IGNORE_PATTERNS = [
     ".gitignore",
     ".env",
     ".ol-sync/",
+    ".venv/",
     *LATEX_AUXILIARY_PATTERNS,
 ]
 
@@ -48,6 +49,7 @@ LEGACY_AMBIGUOUS_IGNORE_PATTERNS = ["*.bbl", "*.ist", "*.pdf"]
 DEFAULT_GITIGNORE_LINES = [
     ".ol-sync/",
     ".env",
+    ".venv/",
     *LATEX_AUXILIARY_PATTERNS,
 ]
 

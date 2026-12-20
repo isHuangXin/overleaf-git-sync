@@ -97,7 +97,7 @@ class SyncEngine:
         backend = create_backend(config)
         backend.authenticate()
 
-        validate_local_project_tree(self.repo_root)
+        validate_local_project_tree(self.repo_root, self._ignore_patterns(config))
         if is_git_repo:
             git_ops.require_clean_worktree(self.repo_root)
         else:
@@ -149,7 +149,7 @@ class SyncEngine:
 
     def pull(self, *, wait: bool = False) -> None:
         config = load_config(self.repo_root)
-        validate_local_project_tree(self.repo_root)
+        validate_local_project_tree(self.repo_root, self._ignore_patterns(config))
         backend = create_backend(config)
         with SyncLock(config.resolve_repo_path(config.sync.lock_file), wait=wait):
             if self._push_journal().exists():
@@ -161,7 +161,7 @@ class SyncEngine:
 
     def recover(self, *, wait: bool = False) -> None:
         config = load_config(self.repo_root)
-        validate_local_project_tree(self.repo_root)
+        validate_local_project_tree(self.repo_root, self._ignore_patterns(config))
         journal = self._push_journal()
         data = journal.load()
         if data.project_id != config.project.project_id:
@@ -182,7 +182,7 @@ class SyncEngine:
 
     def push(self, *, dry_run: bool | None = None, fast: bool = False, wait: bool = False) -> None:
         config = load_config(self.repo_root)
-        validate_local_project_tree(self.repo_root)
+        validate_local_project_tree(self.repo_root, self._ignore_patterns(config))
         backend = create_backend(config)
         dry_run = config.sync.dry_run_default if dry_run is None else dry_run
         with SyncLock(config.resolve_repo_path(config.sync.lock_file), wait=wait):
@@ -394,7 +394,7 @@ class SyncEngine:
 
     def verify(self, *, allow_diff: bool = False, wait: bool = False) -> None:
         config = load_config(self.repo_root)
-        validate_local_project_tree(self.repo_root)
+        validate_local_project_tree(self.repo_root, self._ignore_patterns(config))
         backend = create_backend(config)
         with SyncLock(config.resolve_repo_path(config.sync.lock_file), wait=wait):
             snapshot_dir = self._download_snapshot(config, backend)
