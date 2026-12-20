@@ -20,7 +20,7 @@ from ol_ce_sync.backends.base import ProjectTree, TreeEntry
 from ol_ce_sync.config import Config
 from ol_ce_sync.errors import BackendError, UnsupportedBackendOperation
 from ol_ce_sync.snapshot import safe_extract_zip
-from ol_ce_sync.utils.logging import warn
+from ol_ce_sync.utils.logging import info, warn
 from ol_ce_sync.utils.paths import normalize_project_path
 
 
@@ -64,26 +64,44 @@ class HttpBackend:
             )
 
     def download_project_snapshot(self, project_id: str, dest_dir: Path) -> None:
-        response = self._request(
-            "GET",
-            f"/project/{project_id}/download/zip",
-            stream=True,
-        )
-        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
-            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                if chunk:
-                    tmp.write(chunk)
-            zip_path = Path(tmp.name)
-        try:
+        max_attempts = 4
+        delay = 1.0
+        for attempt in range(max_attempts):
+            response = self._request(
+                "GET",
+                f"/project/{project_id}/download/zip",
+                stream=True,
+            )
+            zip_path: Path | None = None
             try:
-                safe_extract_zip(zip_path, dest_dir)
-            except (zipfile.BadZipFile, OSError) as exc:
-                raise BackendError(
-                    "Overleaf snapshot download was not a valid ZIP archive. "
-                    "The session may have expired."
-                ) from exc
-        finally:
-            zip_path.unlink(missing_ok=True)
+                with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
+                    zip_path = Path(tmp.name)
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            tmp.write(chunk)
+                try:
+                    safe_extract_zip(zip_path, dest_dir)
+                except (zipfile.BadZipFile, OSError) as exc:
+                    raise BackendError(
+                        "Overleaf snapshot download was not a valid ZIP archive. "
+                        "The session may have expired."
+                    ) from exc
+                return
+            except requests.RequestException as exc:
+                if attempt + 1 >= max_attempts:
+                    raise BackendError(
+                        f"Overleaf snapshot download interrupted: {exc}"
+                    ) from exc
+                warn(
+                    f"Overleaf snapshot download interrupted ({exc}); "
+                    f"retrying ({attempt + 2}/{max_attempts})..."
+                )
+                time.sleep(delay)
+                delay *= 2
+            finally:
+                response.close()
+                if zip_path is not None:
+                    zip_path.unlink(missing_ok=True)
 
     def list_project_tree(self, project_id: str) -> ProjectTree:
         root = self._load_tree(project_id, refresh=True)
@@ -617,17 +635,34 @@ class HttpBackend:
         }
         if csrf_project_id is not None:
             headers["x-csrf-token"] = self._get_csrf_token(csrf_project_id)
-        try:
-            response = session.request(
-                method,
-                f"{self.host}{path}",
-                headers=headers,
-                timeout=self.timeout,
-                allow_redirects=allow_redirects,
-                **kwargs,
-            )
-        except requests.RequestException as exc:
-            raise BackendError(f"Overleaf HTTP {method} {path} failed: {exc}") from exc
+        max_retries = 4 if method.upper() == "GET" else 0
+        backoff = 5.0
+        for attempt in range(max_retries + 1):
+            try:
+                response = session.request(
+                    method,
+                    f"{self.host}{path}",
+                    headers=headers,
+                    timeout=self.timeout,
+                    allow_redirects=allow_redirects,
+                    **kwargs,
+                )
+            except requests.RequestException as exc:
+                raise BackendError(f"Overleaf HTTP {method} {path} failed: {exc}") from exc
+            if response.status_code == 429 and attempt < max_retries:
+                retry_after = response.headers.get("Retry-After")
+                try:
+                    delay = min(max(float(retry_after), 1.0), 65.0) if retry_after else backoff
+                except ValueError:
+                    delay = backoff
+                info(
+                    f"Overleaf rate-limited {method} {path} (HTTP 429); "
+                    f"retrying in {delay:.1f}s..."
+                )
+                time.sleep(delay)
+                backoff = min(backoff * 2, 60.0)
+                continue
+            break
         if 300 <= response.status_code < 400:
             raise BackendError(
                 f"Overleaf HTTP {method} {path} redirected unexpectedly to "

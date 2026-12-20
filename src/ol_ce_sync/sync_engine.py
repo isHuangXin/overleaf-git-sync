@@ -302,7 +302,7 @@ class SyncEngine:
                     journal.clear()
                     raise
                 raise PartialPushError(
-                    "Push stopped after remote mutation may have started. "
+                    f"Push stopped after remote mutation may have started: {exc}\n"
                     "Run `ol recover` before retrying."
                 ) from exc
             else:
